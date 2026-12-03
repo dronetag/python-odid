@@ -1,6 +1,6 @@
 from .message import Message
 from .messages.auth import Auth
-from .messages.basicid import BasicID
+from .messages.basicid import BasicID, BasicID_ID_Type
 from .messages.location import Location
 from .messages.messagepack import MessagePack
 from .messages.operatorid import OperatorID
@@ -14,6 +14,7 @@ __all__ = [
     "System",
     "SelfID",
     "BasicID",
+    "BasicID_ID_Type",
     "Location",
     "MessagePack",
     "OperatorID",

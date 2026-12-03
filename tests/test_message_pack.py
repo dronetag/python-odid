@@ -44,7 +44,6 @@ def test_message_pack():
     msg_type, messages = helper.parseOpenDroneID(message_pack.pack())
     assert msg_type == opendroneid.ODID_MESSAGETYPE_PACKED
 
-    print(f"{messages=}")
 
     assert messages['BasicID'][0]['UAType'] == opendroneid.ODID_UATYPE_GROUND_OBSTACLE
     assert messages['BasicID'][0]['IDType'] == 0
