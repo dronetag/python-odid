@@ -6,6 +6,7 @@ on:
   pull_request:
     branches:
       - dronetag
+      - devel # CI only: a release runs only from release.yml
   workflow_call:
     inputs:
       publish:
