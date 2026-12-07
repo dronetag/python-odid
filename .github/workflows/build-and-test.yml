@@ -1,0 +1,148 @@
+name: Build and Test
+
+on:
+  # We want to keep the github usage low, so we disable the Build and Test
+  # push:
+  pull_request:
+    branches:
+      - dronetag
+      - devel # CI only: a release runs only from release.yml
+  workflow_call:
+    inputs:
+      publish:
+        description: "Whether this build is producing artifacts for an actual release (vs PR validation)"
+        type: boolean
+        default: false
+      tag:
+        description: "Existing tag vX.Y.Z to build, test and upload again (empty = compute a new version)"
+        type: string
+        default: ''
+    outputs:
+      existed:
+        description: "String true|false describing previous existence of the version"
+        value: ${{ jobs.get-version.outputs.existed }}
+      version:
+        description: "New released version in form of X.Y.Z"
+        value: ${{ jobs.get-version.outputs.version }}
+      prerelease:
+        description: "String true|false whether the version is a pre-release"
+        value: ${{ jobs.get-version.outputs.prerelease }}
+      changelog:
+        description: "Changelog string in markdown format"
+        value: ${{ jobs.get-version.outputs.changelog }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_MIN_VERSION: '3.10'
+
+jobs:
+
+  # Always runs: it returns a real semantic-release version when publish is
+  # true, and the 99.99.99 placeholder otherwise (semantic-release cannot
+  # compute a version for PR/push validation - see get-version.yml and
+  # CONTRIBUTING.md). Because it always succeeds, dependent jobs need no
+  # !failure() guard to survive a skipped dependency.
+  get-version:
+    uses: ./.github/workflows/get-version.yml
+    with:
+      # `|| false` is required, not defensive: on pull_request the `inputs`
+      # context is empty, so a bare ${{ inputs.publish }} evaluates to '' and a
+      # boolean-typed input rejects it with "Unexpected value ''".
+      publish: ${{ inputs.publish || false }}
+      tag: ${{ inputs.tag || '' }}
+    secrets: inherit
+    permissions:
+      contents: write # semantic-release checks push access, also with --dry-run
+
+  build:
+    name: Build the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    needs: [get-version]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }} # empty = the default ref
+
+      - name: Set up Python ${{ env.PYTHON_MIN_VERSION }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_MIN_VERSION }}
+
+      # This repo has no __version__.py: the version lives in pyproject.toml.
+      # build-python writes the version there and then runs `python -m build`.
+      - name: Build package
+        uses: dronetag/actions/build-python@main
+        with:
+          version: ${{ needs.get-version.outputs.version }}
+
+      - name: Export built package
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/*
+
+  test:
+    needs: [build, get-version]
+    name: Run automated tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write # coverage comment on the PR
+    strategy:
+      matrix:
+        python-version: ['3.10', '3.11', '3.12']
+    env:
+      VERSION: ${{ needs.get-version.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }} # empty = the default ref
+
+      - name: Download built package
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # One index only: the HQ index sends packages it does not have to pypi.org
+      # (redirect). --extra-index-url would let a pypi.org package with our name win.
+      - name: Install package
+        env:
+          PIP_INDEX_URL: https://${{ secrets.PRIV_PIP_USER }}:${{ secrets.PRIV_PIP_PASSWORD }}@${{ secrets.PRIV_PIP_HOST }}/simple/
+        # The tests compare against pyopendroneid (test-only, from the HQ index).
+        run: pip install "$(find dist/ -name '*.tar.gz')" pyopendroneid
+
+      - name: Run tests with coverage
+        run: |
+          pip install pytest pytest-cov
+          pytest --cov | tee .pytest-coverage.txt; exit ${PIPESTATUS[0]}
+
+      - name: Create coverage comment (great for examining pull-requests)
+        id: coverage
+        if: env.PYTHON_MIN_VERSION == matrix.python-version
+        uses: MishaKav/pytest-coverage-comment@4cfb48edc8f875ac019afdcfd97c48d78ad2b723 # v1.13.1
+        with:
+          pytest-coverage-path: .pytest-coverage.txt
+
+      # - name: Create the Badge
+      #   if: needs.get-version.outputs.prerelease == 'false'
+      #   uses: schneegans/dynamic-badges-action@v1.6.0
+      #   with:
+      #     auth: ${{ secrets.GIST_UPDATE_TOKEN }}  # see README.md on how to obtain the gist token ...
+      #     gistID: ${{ secrets.GIST_ID }}  # ... and the ID
+      #     filename: coverage.json
+      #     label: Test Coverage Report for firmware-bundler
+      #     message: ${{ steps.coverage.outputs.coverage }}
+      #     color: ${{ steps.coverage.outputs.color }}
+      #     namedLogo: python

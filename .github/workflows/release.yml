@@ -1,58 +1,67 @@
-name: Release
+name: "Release"
 
 on:
   # Allow only manual releases because people are making changes
   # to other files that .proto with fix: and other release words
-  # push:
-  #   branches: [master]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag vX.Y.Z to build, test and upload again (empty = compute a new version)"
+        type: string
+        default: ''
 
-env:
-  PYTHON_VERSION: "3.10"
+permissions:
+  contents: read
 
 jobs:
-  get-version:
-    uses: ./.github/workflows/get-version.yml
+
+  build-and-test:
+    uses: ./.github/workflows/build-and-test.yml
+    with:
+      tag: ${{ inputs.tag }} # empty = a new release
+      publish: true # this is a real release, so compute the actual version
+    secrets: inherit
+    permissions:
+      contents: write # get-version: semantic-release checks push access
+      pull-requests: write # test: coverage comment (a called job cannot get more than its caller)
 
   release-python:
-    name: Release python
+    name: Publish python package to pypi
     runs-on: ubuntu-latest
-    needs: ['get-version']
+    timeout-minutes: 2
+    needs: [build-and-test]
     steps:
-      - uses: actions/checkout@v4
+    - name: Download built packages
+      uses: actions/download-artifact@v8
+      with:
+        name: dist
+        path: dist
 
-      - name: Set up Python ${{ env.PYTHON_VERSION }}
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ env.PYTHON_VERSION }}
-
-      - name: Set up Python ${{ env.PYTHON_VERSION }}
-        uses: dronetag/actions/build-python@main
-        with:
-          version: ${{ needs.get-version.outputs.version }}
-
-      - name: Release the project
-        uses: dronetag/actions/release-python@main
-        with:
-          pypi-name: dronetag
-          pypi-host: ${{ secrets.PRIV_PIP_HOST }}
-          pypi-user: ${{ secrets.PRIV_PIP_USER }}
-          pypi-pass: ${{ secrets.PRIV_PIP_PASSWORD }}
+    - name: Publish the package
+      uses: dronetag/actions/release-python@main
+      with:
+        pypi-name: dronetag
+        pypi-host: ${{ secrets.PRIV_PIP_HOST }}
+        pypi-user: ${{ secrets.PRIV_PIP_USER }}
+        pypi-pass: ${{ secrets.PRIV_PIP_PASSWORD }}
 
 
   release-git:
-    name: Release git
-    if: needs.get-version.outputs.existed == 'false'
+    name: Release new version to git and github
+    if: needs.build-and-test.outputs.existed == 'false'
     runs-on: ubuntu-latest
-    needs: [get-version, release-python]
+    timeout-minutes: 2
+    needs: [build-and-test]
+    permissions:
+      contents: write # creates the tag and the GitHub release
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Create tag and release
         uses: dronetag/actions/release@main
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          version: ${{ needs.get-version.outputs.version }}
-          changelog: ${{ needs.get-version.outputs.changelog }}
-          tag-only: true
+          version: ${{ needs.build-and-test.outputs.version }}
+          changelog: ${{ needs.build-and-test.outputs.changelog }}
+          tag-only: true # this repo makes only tags, no GitHub releases
