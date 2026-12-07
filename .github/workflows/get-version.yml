@@ -10,12 +10,20 @@ on:
         description: "Compute a real version (uncheck to just return the placeholder)"
         type: boolean
         default: true
+      tag:
+        description: "Existing tag vX.Y.Z to build, test and upload again (empty = compute a new version)"
+        type: string
+        default: ''
   workflow_call:
     inputs:
       publish:
         description: "Whether a real version is required (a release) or a placeholder is enough (PR/push validation)"
         type: boolean
         default: false
+      tag:
+        description: "Existing tag vX.Y.Z to build, test and upload again (empty = compute a new version)"
+        type: string
+        default: ''
     outputs:
       existed:
         description: "String true|false describing previous existence of the version"
@@ -42,10 +50,10 @@ jobs:
     permissions:
       contents: write # semantic-release checks push access, also with --dry-run
     outputs:
-      existed: ${{ steps.semantic.outputs.existed || steps.placeholder.outputs.existed }}
-      version: ${{ steps.semantic.outputs.version || steps.placeholder.outputs.version }}
-      prerelease: ${{ steps.semantic.outputs.prerelease || steps.placeholder.outputs.prerelease }}
-      changelog: ${{ steps.semantic.outputs.changelog || steps.placeholder.outputs.changelog }}
+      existed: ${{ steps.fromtag.outputs.existed || steps.semantic.outputs.existed || steps.placeholder.outputs.existed }}
+      version: ${{ steps.fromtag.outputs.version || steps.semantic.outputs.version || steps.placeholder.outputs.version }}
+      prerelease: ${{ steps.fromtag.outputs.prerelease || steps.semantic.outputs.prerelease || steps.placeholder.outputs.prerelease }}
+      changelog: ${{ steps.fromtag.outputs.changelog || steps.semantic.outputs.changelog || steps.placeholder.outputs.changelog }}
     steps:
       - name: Checkout repository (full-depth)
         uses: actions/checkout@v7
@@ -59,11 +67,33 @@ jobs:
       # 0 without printing a version and the action's grep then hard-fails with a
       # misleading "Invalid tag on current commit". See CONTRIBUTING.md.
       - name: Semantic Release
-        if: inputs.publish
+        if: inputs.publish && inputs.tag == ''
         uses: dronetag/actions/semantic-release@main
         id: semantic # need an `id` for output variables
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Rebuild of an existing tag: the version comes from the tag, not from
+      # semantic-release. existed=true, so release.yml makes no new tag or
+      # GitHub release. It only builds, tests and uploads the package again.
+      - name: Version from an existing tag
+        if: inputs.publish && inputs.tag != ''
+        id: fromtag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-]?(dev|rc)[0-9]*([.-]?(dev|rc))?[.-]?[0-9]+)?$ ]]; then
+            echo "::error::'$TAG' is not a version tag vMAJOR.MINOR.PATCH[-dev.N|-rcN.dev.N]"; exit 1
+          fi
+          git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "::error::tag $TAG does not exist"; exit 1; }
+          if [[ "$TAG" =~ (dev|rc)[.-]?[0-9]+$ ]]; then pre=true; else pre=false; fi
+          {
+            echo "existed=true"
+            echo "version=${TAG#v}"
+            echo "prerelease=$pre"
+            echo "changelog=_Rebuild of the existing tag $TAG._"
+          } >> "$GITHUB_OUTPUT"
+          echo "Rebuild of $TAG (prerelease=$pre)"
 
       # Validation builds don't need a real version - they just need the matrix
       # to build and the tests to run - so hand back the placeholder instead of

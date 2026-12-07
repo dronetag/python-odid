@@ -4,6 +4,11 @@ on:
   # Allow only manual releases because people are making changes
   # to other files that .proto with fix: and other release words
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag vX.Y.Z to build, test and upload again (empty = compute a new version)"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -13,6 +18,7 @@ jobs:
   build-and-test:
     uses: ./.github/workflows/build-and-test.yml
     with:
+      tag: ${{ inputs.tag }} # empty = a new release
       publish: true # this is a real release, so compute the actual version
     secrets: inherit
     permissions:
